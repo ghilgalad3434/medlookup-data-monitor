@@ -1,0 +1,10 @@
+# The monitor itself needs only the Python standard library and the Rankd Suite (next to this
+# folder; its own requirements.txt covers what the suite imports).
+#
+# Importing a new edition of a list (import_lists.py) needs these two, already installed on the
+# PC for the suite, at the suite's pinned versions:
+openpyxl==3.1.5   # the WHO Excel export
+pypdf==7.3.1      # the Mexican and Guatemalan PDFs
+#
+# Development only:
+# ruff            # lint: python -m ruff check .
