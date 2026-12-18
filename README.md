@@ -35,9 +35,17 @@ Lists use English or Spanish names, salts and different spellings. Each name is 
 This repository sits next to the suite: `Documents\GitHub\medlookup-data-monitor` beside `Documents\GitHub\rankd-suite`. It uses the suite's config, Key Vault, email and issues through `suite_bridge.py` (see `docs/suite-contract.md`).
 
 1. **MedLookup 1.5.0 or later** on LatAmMeds (it adds the report address this tool reads).
-2. **A WordPress application password** for an administrator on LatAmMeds: Users → Profile → Application Passwords, name it "medlookup-data-monitor".
-3. **LatAmMeds' login in the own profile:** in `own_sites.json`, LatAmMeds' client entry needs a `wp_credentials` item with `url` `https://latammeds.link`, the `username`, and the application password. Put the password in the Key Vault (reference `wp:latammeds.link`) so the file holds only `vault:wp:latammeds.link`, the same as every other site.
-4. **Optional settings** in `rankd_config.json` (all have defaults):
+2. **LatAmMeds' WordPress login in the own profile.** Open `config\own_sites.json` in the suite and find LatAmMeds' entry in `clients`.
+   - **If it already has a `wp_credentials` item for `https://latammeds.link`** (the shared `wpnotifications` login), there's nothing to add. That user only needs to be an **administrator** on LatAmMeds.
+   - **If it has none:** in WordPress, create an application password for an administrator (Users → Profile → Application Passwords, name it "medlookup-data-monitor"). Save it in the Key Vault first: a new entry of type **Suite key**, Suite reference `wp:latammeds.link`, the password in its locked field. Then add this to LatAmMeds' entry, so the file holds only the reference:
+     ```json
+     "wp_credentials": [
+       {"url": "https://latammeds.link", "username": "wpnotifications@coolhuntersgt.net",
+        "app_password": "vault:wp:latammeds.link"}
+     ]
+     ```
+   - Check, from the suite folder: `python -m core.config_keys check` says every key resolves. Note that the suite's own-site checks that read `wp_credentials` (vulnerabilities, administrators) then include LatAmMeds too.
+3. **Optional settings** in `rankd_config.json` (all have defaults):
    ```json
    "medlookup_monitor": {
      "site": "https://latammeds.link",
@@ -48,8 +56,8 @@ This repository sits next to the suite: `Documents\GitHub\medlookup-data-monitor
    }
    ```
    `report_to` defaults to the own profile's notification address. `fda_per_run` is how many drugs are compared with the FDA each run (3 requests each; openFDA allows 1,000 requests a day without a key). The rest are compared in the next runs, and each result is kept for `fda_recheck_days`.
-5. **Try it without sending:** from this folder, `C:\Users\bill\AppData\Local\Python\pythoncore-3.14-64\python.exe monitor.py --dry-run`. The report is saved as `state\own\medlookup-monitor\preview.html` in the suite folder. Open it in a browser.
-6. **Schedule it** (every other Monday at 10:00, through the suite's job runner):
+4. **Try it without sending:** from this folder, `C:\Users\bill\AppData\Local\Python\pythoncore-3.14-64\python.exe monitor.py --dry-run`. The report is saved as `state\own\medlookup-monitor\preview.html` in the suite folder. Open it in a browser.
+5. **Schedule it** (every other Monday at 10:00, through the suite's job runner):
    ```
    powershell -ExecutionPolicy Bypass -File .\Install-Task.ps1
    ```
