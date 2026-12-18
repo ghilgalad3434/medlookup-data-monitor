@@ -63,16 +63,21 @@ def find_login(cfg: dict, site: str) -> tuple[str, str] | None:
 
 # ── FDA: a share of the drugs each run, results kept ──────────────────────────
 
+def _stale(old: dict | None, drug: Drug) -> bool:
+    """A saved FDA result that no longer counts: never checked, renamed since, or checked
+    with older matching rules (fda.RULES), which may have missed a listing."""
+    return not old or old.get("generic_en") != drug.generic_en or old.get("rules") != fda.RULES
+
+
 def _due(drugs: list[Drug], saved: dict, today: date, recheck_days: int) -> list[Drug]:
     def priority(drug: Drug) -> tuple:
         old = saved.get(str(drug.id))
-        if not old or old.get("generic_en") != drug.generic_en:
-            return (0, "")                     # never checked, or renamed since
+        if _stale(old, drug):
+            return (0, "")
         return (1, old.get("checked", ""))     # oldest first
     limit = (today - timedelta(days=recheck_days)).isoformat()
     due = [d for d in drugs if d.generic_en and (
-        str(d.id) not in saved or saved[str(d.id)].get("generic_en") != d.generic_en
-        or saved[str(d.id)].get("checked", "") <= limit)]
+        _stale(saved.get(str(d.id)), d) or saved[str(d.id)].get("checked", "") <= limit)]
     return sorted(due, key=priority)
 
 
@@ -89,7 +94,7 @@ def run_fda(drugs: list[Drug], saved: dict, client: HttpClient, today: date, per
             _log.warning("FDA check skipped for %s: %s", drug.name, result.error)
             continue
         saved[str(drug.id)] = {"generic_en": drug.generic_en, "checked": today.isoformat(),
-                               "result": result.to_json()}
+                               "rules": fda.RULES, "result": result.to_json()}
         done += 1
     ids = {str(d.id) for d in drugs}
     return {k: v for k, v in saved.items() if k in ids}, done, ""
@@ -99,8 +104,8 @@ def fda_findings(drugs: list[Drug], saved: dict) -> list[FdaFinding]:
     findings = []
     for drug in drugs:
         old = saved.get(str(drug.id))
-        if not old or old.get("generic_en") != drug.generic_en:
-            continue
+        if _stale(old, drug):
+            continue          # shown again once it's checked with the current rules
         problems = fda.disagreements(drug.us_status, drug.schedule, fda.FdaResult.from_json(old["result"]))
         if problems:
             findings.append(FdaFinding(drug, problems))

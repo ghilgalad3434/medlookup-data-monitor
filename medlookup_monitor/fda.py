@@ -16,12 +16,13 @@ the drugs (the ones never checked, then the ones checked longest ago) and keeps 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from urllib.parse import quote
 
 from .http_client import JsonResponse
-from .names import COMBO_SPLIT, name_keys, strip_accents
+from .names import ACID_WORDS, COMBO_SPLIT, FILLER_WORDS, SALT_WORDS, name_keys, part_key, strip_accents
 
 API = "https://api.fda.gov/drug/ndc.json"
 MAX_EXACT_NAMES = 15           # keeps the address short
@@ -57,15 +58,31 @@ def _term(text: str) -> str:
     return quote(text, safe="")
 
 
-def _search_words(generic_en: str) -> str:
-    """generic_name:(acetaminophen+AND+codeine) for 'acetaminophen/codeine'."""
-    parts = [p.strip() for p in COMBO_SPLIT.split(strip_accents(generic_en)) if p.strip()]
-    words = []
-    for part in parts:
-        for word in part.split():
-            if word.isalpha() and len(word) > 2:
-                words.append(_term(word))
-    return "generic_name:(" + "+AND+".join(words) + ")" if words else ""
+# Raise when the matching changes in a way that could find listings an earlier check missed:
+# saved results with another number are checked again at the next run.
+RULES = 2
+MAX_SEARCHES = 3              # different spellings tried before "no US listing"
+
+
+def _searches(generic_en: str) -> list[str]:
+    """generic_name:(acetaminophen+AND+codeine) for 'acetaminophen/codeine'.
+
+    Parts that are the same medicine ("acetaminophen / paracetamol") are one ingredient, not
+    a combination, so each spelling becomes its own search, tried in turn: the FDA uses the
+    US name, which may not be the first one written."""
+    spellings: dict[str, list[list[str]]] = {}
+    for part in COMBO_SPLIT.split(strip_accents(generic_en)):
+        key = part_key(part)
+        found = re.findall(r"[a-z]{3,}", part)
+        words = [w for w in found if w not in SALT_WORDS and w not in FILLER_WORDS and w not in ACID_WORDS]
+        words = words or [w for w in found if w not in FILLER_WORDS]   # "sodium chloride"
+        if key and words:
+            spellings.setdefault(key, []).append(words)
+    searches = [[]]
+    for options in spellings.values():
+        searches = [s + o for s in searches for o in options]
+    return ["generic_name:(" + "+AND+".join(_term(w) for w in words) + ")"
+            for words in searches[:MAX_SEARCHES] if words]
 
 
 def _counts(resp: JsonResponse) -> dict[str, int]:
@@ -86,16 +103,20 @@ def _failed(resp: JsonResponse) -> FdaResult | None:
 
 
 def check_drug(generic_en: str, get_json: Callable[[str], JsonResponse]) -> FdaResult:
-    search = _search_words(generic_en)
-    if not search:
+    searches = _searches(generic_en)
+    if not searches:
         return FdaResult(error="no English generic name to search for")
     wanted = name_keys(generic_en, whole_aliases=False)
 
-    resp = get_json(f"{API}?search={search}&count=generic_name.exact&limit=100")
-    failed = _failed(resp)
-    if failed:
-        return failed
-    names = [n for n in _counts(resp) if name_keys(n, whole_aliases=False) & wanted][:MAX_EXACT_NAMES]
+    names: list[str] = []
+    for search in searches:
+        resp = get_json(f"{API}?search={search}&count=generic_name.exact&limit=100")
+        failed = _failed(resp)
+        if failed:
+            return failed
+        names = [n for n in _counts(resp) if name_keys(n, whole_aliases=False) & wanted][:MAX_EXACT_NAMES]
+        if names:
+            break
     if not names:
         return FdaResult()        # no US listing for this medicine
 

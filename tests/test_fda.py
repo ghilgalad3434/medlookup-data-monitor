@@ -24,6 +24,21 @@ class CheckDrug(unittest.TestCase):
         self.assertIn("generic_name:(acetaminophen+AND+codeine)", first)
         self.assertIn('generic_name.exact:("Acetaminophen and Codeine Phosphate")', web.calls[1][0])
 
+    def test_two_spellings_of_one_medicine_are_not_a_combination(self):
+        web = FakeWeb()
+        web.add("generic_name:(acetaminophen)&count=generic_name.exact", counts(("Acetaminophen", 900)))
+        web.add("count=product_type.exact", counts(("HUMAN OTC DRUG", 800), ("HUMAN PRESCRIPTION DRUG", 100)))
+        result = fda.check_drug("paracetamol / acetaminophen", web.get_json)
+        self.assertEqual(result.names, ["Acetaminophen"])
+        self.assertIn("generic_name:(paracetamol)", web.calls[0][0])       # tried first, found nothing
+        self.assertIn("generic_name:(acetaminophen)", web.calls[1][0])
+
+    def test_salt_names_on_the_fda_side_match(self):
+        web = FakeWeb()
+        web.add("count=generic_name.exact", counts(("Aclidinium Bromide", 4)))
+        web.add("count=product_type.exact", counts(("HUMAN PRESCRIPTION DRUG", 4)))
+        self.assertEqual(fda.check_drug("aclidinium", web.get_json).rx, 4)
+
     def test_not_listed_in_the_us(self):
         web = FakeWeb()   # every request: 404 no matches
         result = fda.check_drug("metamizole", web.get_json)

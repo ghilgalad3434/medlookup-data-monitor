@@ -51,6 +51,14 @@ class SameMedicineAcrossLanguages(unittest.TestCase):
             with self.subTest(a=a):
                 self.assertTrue(same(a, b))
 
+    def test_halide_salts_ium_endings_and_biosimilars(self):
+        self.assertTrue(same("Bromuro de ipratropio", "ipratropium bromide"))
+        self.assertTrue(same("Aclidinium Bromide", "aclidinium"))
+        self.assertTrue(same("adalimumab biosimilar", "Adalimumab"))
+        # When the salt is the medicine, its words stay.
+        self.assertTrue(name_keys("sodium chloride"))
+        self.assertFalse(same("sodium chloride", "potassium chloride"))
+
     def test_empty_and_accents(self):
         self.assertEqual(name_keys(""), set())
         self.assertEqual(name_keys("   "), set())

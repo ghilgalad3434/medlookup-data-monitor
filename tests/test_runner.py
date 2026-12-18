@@ -132,6 +132,16 @@ class Run(unittest.TestCase):
         self.go(suite, web, ["--skip-us-top"])
         self.assertEqual([c for c in web.calls[calls:] if "fda" in c[0]], [])
 
+    def test_results_from_older_matching_rules_are_checked_again(self):
+        suite = FakeSuite(self.folder)
+        old = {"generic_en": "ibuprofen", "checked": "2026-12-17", "result": {"otc": 0, "rx": 0}}
+        (self.folder / "fda.json").write_text(json.dumps({"1": old}))
+        web = site_web()
+        self.go(suite, web, ["--skip-us-top"])
+        saved = json.loads((self.folder / "fda.json").read_text())
+        self.assertEqual(saved["1"]["result"]["otc"], 900)
+        self.assertEqual(saved["1"]["rules"], runner.fda.RULES)
+
     def test_fda_block_is_an_issue_and_the_report_still_goes(self):
         suite = FakeSuite(self.folder)
         web = FakeWeb()
