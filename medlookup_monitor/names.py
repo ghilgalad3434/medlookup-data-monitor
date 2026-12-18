@@ -32,10 +32,11 @@ SALT_WORDS = frozenset("""
     dihydrate dihidrato trihydrate trihidrato anhydrous anhidro lactate lactato gluconate
     gluconato carbonate carbonato oxalate oxalato pamoate pamoato tosylate tosilato
     etanolato ethanolate micronized micronizado micronizada resinate resinato base
+    bromide bromuro chloride cloruro iodide yoduro nitrate nitrato
     """.split())
 
 # Small words that carry no meaning for matching.
-FILLER_WORDS = frozenset("de del la el of the as en".split())
+FILLER_WORDS = frozenset("de del la el of the as en biosimilar biosimilars biosimilares".split())
 
 # "acid" moves position between languages (ácido fólico / folic acid), so it is dropped.
 ACID_WORDS = frozenset(("acid", "acido"))
@@ -64,6 +65,8 @@ def strip_accents(text: str) -> str:
 
 def _skeleton(word: str) -> str:
     """One word reduced to the form both languages share."""
+    if word.endswith("ium"):
+        word = word[:-3] + "io"     # ipratropium / ipratropio, rocuronium / rocuronio
     for old, new in _SPELLING:
         word = word.replace(old, new)
     # Spanish adds a final vowel (-ina, -ol-o, -eno) and English a final -e (-ine, -ide).
@@ -111,6 +114,9 @@ def part_key(part: str) -> str:
     words = [w for w in clean.split()
              if w not in SALT_WORDS and w not in FILLER_WORDS and w not in ACID_WORDS
              and not w.isdigit()]
+    if not words:
+        # The salt *is* the medicine ("sodium chloride", "magnesium hydroxide"): keep its words.
+        words = [w for w in clean.split() if w not in FILLER_WORDS and not w.isdigit()]
     key = " ".join(sorted(_skeleton(w) for w in words))
     return _SYNONYM_KEYS.get(key, key)
 
