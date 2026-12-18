@@ -18,6 +18,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -53,6 +54,33 @@ class WebRules:
     headers: Callable[[], dict[str, str]]
     is_blocked: Callable[[int, Mapping[str, str], bytes], str | None]
     retry_after_seconds: Callable[[Mapping[str, str]], float | None]
+
+
+class UnpackError(ValueError):
+    pass
+
+
+def unpack(body: bytes, encoding: str) -> bytes:
+    """Undo Content-Encoding. The suite's headers accept gzip and deflate, so servers
+    (WordPress behind LiteSpeed, openFDA, data.cms.gov) send them compressed. Unpacking stops
+    at MAX_BODY, so a small compressed answer can't fill the memory."""
+    encoding = encoding.lower().strip()
+    if encoding in ("", "identity"):
+        return body
+    if encoding not in ("gzip", "x-gzip", "deflate"):
+        raise UnpackError(f"it came compressed as {encoding!r}, which this tool didn't ask for")
+    # wbits: 16+ for gzip; for deflate, zlib-wrapped first and raw deflate (sent by some servers) next.
+    tries = (16 + zlib.MAX_WBITS,) if encoding != "deflate" else (zlib.MAX_WBITS, -zlib.MAX_WBITS)
+    for wbits in tries:
+        try:
+            unpacker = zlib.decompressobj(wbits)
+            out = unpacker.decompress(body, MAX_BODY)
+            if unpacker.unconsumed_tail:
+                raise UnpackError(f"it unpacks to more than {MAX_BODY // (1024 * 1024)} MB")
+            return out + unpacker.flush()
+        except zlib.error as exc:
+            last = exc
+    raise UnpackError(f"couldn't unpack its {encoding} compression ({last})")
 
 
 class HttpClient:
@@ -110,8 +138,14 @@ class HttpClient:
             status, got, body, error, final = self._once(url, headers)
         if status == 0:
             return JsonResponse(0, error=error or "no answer", final_url=final)
+        content_type = _header(got, "content-type")
+        try:
+            body = unpack(body, _header(got, "content-encoding"))
+        except UnpackError as exc:
+            return JsonResponse(status, None, self.rules.is_blocked(status, got, b""),
+                                f"the answer couldn't be read: {exc}", content_type, final)
+        # After unpacking: block detection also reads the page's text (challenge pages).
         blocked = self.rules.is_blocked(status, got, body)
-        content_type = next((v for k, v in got.items() if k.lower() == "content-type"), "")
         preview = ""
         try:
             # utf-8-sig: a byte-order mark before the JSON (from a plugin file) is harmless.
@@ -123,11 +157,17 @@ class HttpClient:
         return JsonResponse(status, data, blocked, error, content_type, final, preview)
 
 
+def _header(headers: Mapping[str, str], name: str) -> str:
+    return next((v for k, v in headers.items() if k.lower() == name), "")
+
+
 def describe(body: bytes) -> str:
     """A non-JSON answer in a few words, for the log and the issue: the page title, then the
     start of its text. It comes from the site, never from us, so it holds no password."""
     title = _TITLE.search(body[:200_000])
     text = body[:200_000].decode("utf-8", "replace")
+    if text.count("\ufffd") > len(text) // 20:
+        return f"unreadable data ({len(body):,} bytes)"
     plain = " ".join(html.unescape(_TAGS.sub(" ", text)).split())
     if title:
         name = " ".join(html.unescape(title.group(1).decode("utf-8", "replace")).split())

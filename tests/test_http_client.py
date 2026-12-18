@@ -1,9 +1,12 @@
 import base64
+import gzip
 import io
 import unittest
 import urllib.error
+import zlib
+from unittest import mock
 
-from medlookup_monitor.http_client import MIN_PAUSE_SECONDS, HttpClient
+from medlookup_monitor.http_client import MIN_PAUSE_SECONDS, HttpClient, UnpackError, describe, unpack
 from tests.fakes import rules
 
 
@@ -99,6 +102,42 @@ class Client(unittest.TestCase):
         self.assertEqual(resp.content_type, "text/html; charset=UTF-8")
         self.assertEqual(resp.final_url, "https://a.test/wp-login.php")
         self.assertEqual(resp.preview, 'page titled "Just a moment…": Just a moment… Checking your browser')
+
+    def test_compressed_answers_are_unpacked(self):
+        payload = b'{"drugs": [1, 2, 3]}'
+        packer = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+        raw_deflate = packer.compress(payload) + packer.flush()
+        client = self.make([
+            FakeResp(200, gzip.compress(payload), {"Content-Encoding": "gzip"}),
+            FakeResp(200, zlib.compress(payload), {"Content-Encoding": "deflate"}),
+            FakeResp(200, raw_deflate, {"Content-Encoding": "Deflate"}),
+        ])
+        for host in ("a", "b", "c"):
+            with self.subTest(host=host):
+                self.assertEqual(client.get_json(f"https://{host}.test/").data, {"drugs": [1, 2, 3]})
+
+    def test_block_detection_reads_the_unpacked_page(self):
+        seen = []
+        client = self.make([FakeResp(200, gzip.compress(b"<title>Attention Required</title>"),
+                                     {"Content-Encoding": "gzip"})])
+        client.rules.is_blocked = lambda status, headers, body: seen.append(body) or None
+        client.get_json("https://a.test/")
+        self.assertEqual(seen, [b"<title>Attention Required</title>"])
+
+    def test_unknown_or_broken_compression_is_an_error_not_garbage(self):
+        client = self.make([FakeResp(200, b"\x8b\x00junk", {"Content-Encoding": "br"}),
+                            FakeResp(200, b"not gzip at all", {"Content-Encoding": "gzip"})])
+        first = client.get_json("https://a.test/")
+        self.assertIn("compressed as 'br'", first.error)
+        self.assertIn("couldn't unpack", client.get_json("https://b.test/").error)
+
+    def test_unpacking_stops_at_the_size_limit(self):
+        with mock.patch("medlookup_monitor.http_client.MAX_BODY", 1000):
+            with self.assertRaises(UnpackError):
+                unpack(gzip.compress(b"x" * 5000), "gzip")
+
+    def test_binary_answer_is_not_printed(self):
+        self.assertTrue(describe(bytes(range(256)) * 4).startswith("unreadable data (1,024 bytes)"))
 
     def test_json_after_a_byte_order_mark(self):
         client = self.make([FakeResp(200, "\ufeff{\"a\": 1}".encode())])
