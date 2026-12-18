@@ -8,8 +8,11 @@ from tests.fakes import rules
 
 
 class FakeResp:
-    def __init__(self, status, body=b"{}", headers=None):
-        self.status, self._body, self.headers = status, body, _Headers(headers or {})
+    def __init__(self, status, body=b"{}", headers=None, url="https://a.test/"):
+        self.status, self._body, self.headers, self._url = status, body, _Headers(headers or {}), url
+
+    def geturl(self):
+        return self._url
 
     def read(self, n=-1):
         return self._body
@@ -84,6 +87,22 @@ class Client(unittest.TestCase):
         resp = client.get_json("https://b.test/")
         self.assertFalse(resp.ok)
         self.assertIn("JSON", resp.error)
+
+
+    def test_a_page_instead_of_json_is_described(self):
+        page = (b"<html><head><title>Just a moment&hellip;</title><style>p{}</style></head>"
+                b"<body><script>x()</script><p>Checking your   browser</p></body></html>")
+        client = self.make([FakeResp(200, page, {"Content-Type": "text/html; charset=UTF-8"},
+                                     url="https://a.test/wp-login.php")])
+        resp = client.get_json("https://a.test/wp-json/x")
+        self.assertFalse(resp.ok)
+        self.assertEqual(resp.content_type, "text/html; charset=UTF-8")
+        self.assertEqual(resp.final_url, "https://a.test/wp-login.php")
+        self.assertEqual(resp.preview, 'page titled "Just a moment…": Just a moment… Checking your browser')
+
+    def test_json_after_a_byte_order_mark(self):
+        client = self.make([FakeResp(200, "\ufeff{\"a\": 1}".encode())])
+        self.assertEqual(client.get_json("https://a.test/").data, {"a": 1})
 
 
 if __name__ == "__main__":
