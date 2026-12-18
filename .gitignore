@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.ruff_cache/
+# Source files for import_lists.py: large, and kept outside the repository.
+*.pdf
+*.xlsx

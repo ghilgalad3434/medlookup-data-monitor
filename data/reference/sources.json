@@ -1,0 +1,23 @@
+{
+  "cnis": {
+    "edition": "CNIS 2025 (DOF 26/04/2025)",
+    "published": "2025-04-26",
+    "source_file": "SALUD_260425.pdf",
+    "imported": "2026-12-17",
+    "medicines": 1109
+  },
+  "igss": {
+    "edition": "Marzo 2026",
+    "published": "2026-03-01",
+    "source_file": "Listado-Basico-de-Medicamentos-Julio-2026.pdf",
+    "imported": "2026-12-17",
+    "medicines": 572
+  },
+  "who": {
+    "edition": "24th WHO EML (2025)",
+    "published": "2025-09-05",
+    "source_file": "eml_export.xlsx",
+    "imported": "2026-12-17",
+    "medicines": 650
+  }
+}
