@@ -11,8 +11,10 @@ small client sends its own requests but takes headers and block detection from t
 from __future__ import annotations
 
 import base64
+import html
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.request
@@ -25,6 +27,9 @@ _log = logging.getLogger(__name__)
 
 MIN_PAUSE_SECONDS = 2.0     # between requests to one host (web-requests rule)
 MAX_BODY = 20 * 1024 * 1024
+PREVIEW_CHARS = 200
+_TITLE = re.compile(rb"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
+_TAGS = re.compile(r"<script.*?</script>|<style.*?</style>|<[^>]+>", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass
@@ -33,6 +38,9 @@ class JsonResponse:
     data: Any = None                 # parsed JSON, when there was some
     blocked: str | None = None       # the reason, when a firewall refused the request
     error: str = ""                  # why there's no usable answer
+    content_type: str = ""
+    final_url: str = ""              # where redirects ended
+    preview: str = ""                # what a non-JSON answer said, as short plain text
 
     @property
     def ok(self) -> bool:
@@ -67,12 +75,13 @@ class HttpClient:
                 self._sleep(wait)
         self._last[host] = self._clock()
 
-    def _once(self, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes, str]:
+    def _once(self, url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes, str, str]:
         self._pause(urlsplit(url).netloc.lower())
         request = urllib.request.Request(url, headers=headers, method="GET")
         try:
             with self._open(request, timeout=self.timeout) as resp:   # TLS verified (default context)
-                return resp.status, dict(resp.headers.items()), resp.read(MAX_BODY), ""
+                final = resp.geturl() if hasattr(resp, "geturl") else url
+                return resp.status, dict(resp.headers.items()), resp.read(MAX_BODY), "", final
         except urllib.error.HTTPError as exc:
             try:
                 body = exc.read(MAX_BODY)
@@ -80,9 +89,9 @@ class HttpClient:
                 body = b""   # safe to ignore: the status alone says what happened
             finally:
                 exc.close()
-            return exc.code, dict(exc.headers.items()) if exc.headers else {}, body, ""
+            return exc.code, dict(exc.headers.items()) if exc.headers else {}, body, "", url
         except (urllib.error.URLError, OSError, ValueError) as exc:
-            return 0, {}, b"", str(getattr(exc, "reason", exc))[:300]
+            return 0, {}, b"", str(getattr(exc, "reason", exc))[:300], url
 
     def get_json(self, url: str, login: tuple[str, str] | None = None) -> JsonResponse:
         """GET a JSON address. login is (username, application password) for WordPress;
@@ -92,19 +101,35 @@ class HttpClient:
             token = base64.b64encode(f"{login[0]}:{login[1]}".encode()).decode()
             headers["Authorization"] = f"Basic {token}"
 
-        status, got, body, error = self._once(url, headers)
+        status, got, body, error, final = self._once(url, headers)
         if status == 429:
             wait = self.rules.retry_after_seconds(got)
             wait = MIN_PAUSE_SECONDS if wait is None else wait
             _log.info("429 from %s: waiting %.0f s, then one retry", urlsplit(url).netloc, wait)
             self._sleep(wait)
-            status, got, body, error = self._once(url, headers)
+            status, got, body, error, final = self._once(url, headers)
         if status == 0:
-            return JsonResponse(0, error=error or "no answer")
+            return JsonResponse(0, error=error or "no answer", final_url=final)
         blocked = self.rules.is_blocked(status, got, body)
+        content_type = next((v for k, v in got.items() if k.lower() == "content-type"), "")
+        preview = ""
         try:
-            data = json.loads(body.decode("utf-8")) if body else None
+            # utf-8-sig: a byte-order mark before the JSON (from a plugin file) is harmless.
+            data = json.loads(body.decode("utf-8-sig")) if body else None
         except (UnicodeDecodeError, json.JSONDecodeError):
             data = None
             error = "the answer wasn't JSON"
-        return JsonResponse(status, data, blocked, error)
+            preview = describe(body)
+        return JsonResponse(status, data, blocked, error, content_type, final, preview)
+
+
+def describe(body: bytes) -> str:
+    """A non-JSON answer in a few words, for the log and the issue: the page title, then the
+    start of its text. It comes from the site, never from us, so it holds no password."""
+    title = _TITLE.search(body[:200_000])
+    text = body[:200_000].decode("utf-8", "replace")
+    plain = " ".join(html.unescape(_TAGS.sub(" ", text)).split())
+    if title:
+        name = " ".join(html.unescape(title.group(1).decode("utf-8", "replace")).split())
+        plain = f'page titled "{name}": {plain}'
+    return plain[:PREVIEW_CHARS]

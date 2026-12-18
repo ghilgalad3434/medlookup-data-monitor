@@ -3,6 +3,7 @@ from datetime import date
 
 from medlookup_monitor.cms import TopDrug
 from medlookup_monitor.gaps import find_gaps
+from medlookup_monitor.http_client import JsonResponse
 from medlookup_monitor.lists_import import ListEntry
 from medlookup_monitor.names import name_keys
 from medlookup_monitor.reference import LISTS, RefList
@@ -50,6 +51,18 @@ class Report(unittest.TestCase):
             self.assertEqual(caught.exception.kind, kind)
         with self.assertRaises(SiteError):
             parse_report({"nothing": True})
+
+    def test_a_page_instead_of_the_report_says_what_it_was(self):
+        web = FakeWeb()
+        page = JsonResponse(200, None, None, "the answer wasn't JSON", "text/html",
+                            "https://latammeds.link/", 'page titled "LatAmMeds": Home')
+        web.routes.append(("/report", page))
+        with self.assertRaises(SiteError) as caught:
+            fetch_report("https://latammeds.link", ("u", "p"), web.get_json)
+        message = str(caught.exception)
+        self.assertIn("type text/html", message)
+        self.assertIn("from https://latammeds.link/", message)
+        self.assertIn('It said: page titled "LatAmMeds": Home', message)
 
     def test_login_goes_with_the_request(self):
         web = FakeWeb()

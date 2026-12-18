@@ -102,6 +102,19 @@ def parse_report(data: dict) -> SiteReport:
                       [i for i in data.get("issues") or [] if isinstance(i, dict)], missed)
 
 
+def _not_data(resp: JsonResponse) -> str:
+    """Say what came back instead of the report, so the cause can be found from the log."""
+    parts = [f"The site answered HTTP {resp.status}", resp.error]
+    if resp.content_type:
+        parts.append(f"type {resp.content_type}")
+    if resp.final_url:
+        parts.append(f"from {resp.final_url}")
+    message = ", ".join(p for p in parts if p) + "."
+    if resp.preview:
+        message += f" It said: {resp.preview}"
+    return message
+
+
 def fetch_report(site: str, login: tuple[str, str],
                  get_json: Callable[..., JsonResponse]) -> SiteReport:
     resp = get_json(site.rstrip("/") + REPORT_PATH, login=login)
@@ -118,5 +131,5 @@ def fetch_report(site: str, login: tuple[str, str],
         raise SiteError("plugin", "The report address wasn't found (HTTP 404); MedLookup 1.5.0 or "
                                   "later must be active.")
     if not resp.ok:
-        raise SiteError("unreachable", f"The site answered HTTP {resp.status} {resp.error}".strip())
+        raise SiteError("unreachable", _not_data(resp))
     return parse_report(resp.data)
